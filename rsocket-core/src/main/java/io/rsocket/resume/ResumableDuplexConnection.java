@@ -197,7 +197,7 @@ public class ResumableDuplexConnection extends Flux<ByteBuf>
 
     savableFramesSender.tryEmitFinal(
         ErrorFrameCodec.encode(activeConnection.alloc(), 0, rSocketErrorException));
-
+    activeConnection.sendErrorAndClose(rSocketErrorException);
     activeConnection
         .onClose()
         .subscribe(
