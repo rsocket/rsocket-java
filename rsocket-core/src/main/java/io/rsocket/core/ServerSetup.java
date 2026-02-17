@@ -29,6 +29,8 @@ import io.rsocket.keepalive.KeepAliveHandler;
 import io.rsocket.resume.*;
 import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import reactor.core.publisher.Mono;
@@ -96,6 +98,8 @@ abstract class ServerSetup {
     private final Duration resumeStreamTimeout;
     private final Function<? super ByteBuf, ? extends ResumableFramesStore> resumeStoreFactory;
     private final boolean cleanupStoreOnKeepAlive;
+    private final Map<DuplexConnection, DuplexConnection> rawConnections =
+        new ConcurrentHashMap<>();
 
     ResumableServerSetup(
         Duration timeout,
@@ -136,12 +140,29 @@ abstract class ServerSetup {
 
         sessionManager.save(serverRSocketSession, resumeToken);
 
+        rawConnections.put(resumableDuplexConnection, duplexConnection);
+
         return then.apply(
             new ResumableKeepAliveHandler(
                 resumableDuplexConnection, serverRSocketSession, serverRSocketSession),
             resumableDuplexConnection);
       } else {
         return then.apply(new DefaultKeepAliveHandler(), duplexConnection);
+      }
+    }
+
+    @Override
+    void sendError(DuplexConnection duplexConnection, RSocketErrorException exception) {
+      DuplexConnection rawConnection = rawConnections.remove(duplexConnection);
+      if (rawConnection != null) {
+        // Send the error directly on the raw connection, bypassing ResumableDuplexConnection
+        // which would buffer the frame instead of sending it to the client
+        rawConnection.sendErrorAndClose(exception);
+        rawConnection.receive().subscribe();
+        // Dispose the resumable connection to clean up the session
+        duplexConnection.dispose();
+      } else {
+        super.sendError(duplexConnection, exception);
       }
     }
 
