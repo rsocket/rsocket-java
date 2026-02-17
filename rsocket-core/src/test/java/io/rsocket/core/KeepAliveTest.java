@@ -89,6 +89,30 @@ public class KeepAliveTest {
     return new RSocketState(rSocket, allocator, connection, empty);
   }
 
+  static RSocketState serverRequester(int tickPeriod, int timeout) {
+    LeaksTrackingByteBufAllocator allocator =
+        LeaksTrackingByteBufAllocator.instrument(ByteBufAllocator.DEFAULT);
+    TestDuplexConnection connection = new TestDuplexConnection(allocator);
+    Sinks.Empty<Void> empty = Sinks.empty();
+    RSocketRequester rSocket =
+        new RSocketRequester(
+            connection,
+            PayloadDecoder.ZERO_COPY,
+            StreamIdSupplier.serverSupplier(),
+            0,
+            FRAME_LENGTH_MASK,
+            Integer.MAX_VALUE,
+            tickPeriod,
+            timeout,
+            new DefaultKeepAliveHandler(),
+            r -> null,
+            null,
+            empty,
+            empty.asMono(),
+            true);
+    return new RSocketState(rSocket, allocator, connection, empty);
+  }
+
   static ResumableRSocketState resumableRequester(int tickPeriod, int timeout) {
     LeaksTrackingByteBufAllocator allocator =
         LeaksTrackingByteBufAllocator.instrument(ByteBufAllocator.DEFAULT);
@@ -337,6 +361,105 @@ public class KeepAliveTest {
     resumableRequesterState.rSocket.dispose();
 
     resumableRequesterState.allocator.assertHasNoLeaks();
+  }
+
+  @Test
+  void serverDoesNotSendProactiveKeepAlives() {
+    RSocketState serverState = serverRequester(KEEP_ALIVE_INTERVAL, KEEP_ALIVE_TIMEOUT);
+    TestDuplexConnection connection = serverState.connection();
+
+    virtualTimeScheduler.advanceTimeBy(Duration.ofMillis(KEEP_ALIVE_INTERVAL * 3));
+
+    // Server should not have sent any keepalive frames
+    Assertions.assertThat(connection.pollFrame()).isNull();
+
+    serverState.rSocket.dispose();
+    FrameAssert.assertThat(connection.pollFrame())
+        .typeOf(FrameType.ERROR)
+        .hasData("Disposed")
+        .hasNoLeaks();
+    serverState.connection.dispose();
+
+    serverState.allocator.assertHasNoLeaks();
+  }
+
+  @Test
+  void serverRespondsToClientKeepAlives() {
+    RSocketState serverState = serverRequester(100_000, 100_000);
+    TestDuplexConnection connection = serverState.connection();
+
+    Duration duration = Duration.ofMillis(100);
+    Mono.delay(duration)
+        .subscribe(
+            l ->
+                connection.addToReceivedBuffer(
+                    KeepAliveFrameCodec.encode(
+                        serverState.allocator, true, 0, Unpooled.EMPTY_BUFFER)));
+
+    virtualTimeScheduler.advanceTimeBy(duration);
+    FrameAssert.assertThat(connection.awaitFrame())
+        .typeOf(FrameType.KEEPALIVE)
+        .matches(this::keepAliveFrameWithoutRespondFlag);
+
+    serverState.rSocket.dispose();
+    FrameAssert.assertThat(serverState.connection.pollFrame())
+        .typeOf(FrameType.ERROR)
+        .hasStreamIdZero()
+        .hasData("Disposed")
+        .hasNoLeaks();
+    serverState.connection.dispose();
+
+    serverState.allocator.assertHasNoLeaks();
+  }
+
+  @Test
+  void serverDisposedOnMissingKeepAlives() {
+    RSocketState serverState = serverRequester(KEEP_ALIVE_INTERVAL, KEEP_ALIVE_TIMEOUT);
+
+    RSocket rSocket = serverState.rSocket();
+
+    virtualTimeScheduler.advanceTimeBy(Duration.ofMillis(KEEP_ALIVE_TIMEOUT * 2));
+
+    Assertions.assertThat(rSocket.isDisposed()).isTrue();
+    rSocket
+        .onClose()
+        .as(StepVerifier::create)
+        .expectError(ConnectionErrorException.class)
+        .verify(Duration.ofMillis(100));
+
+    Assertions.assertThat(serverState.connection.getSent()).allMatch(ByteBuf::release);
+
+    serverState.allocator.assertHasNoLeaks();
+  }
+
+  @Test
+  void serverNotDisposedOnPresentKeepAlives() {
+    RSocketState serverState = serverRequester(KEEP_ALIVE_INTERVAL, KEEP_ALIVE_TIMEOUT);
+
+    TestDuplexConnection connection = serverState.connection();
+
+    Disposable disposable =
+        Flux.interval(Duration.ofMillis(KEEP_ALIVE_INTERVAL))
+            .subscribe(
+                n ->
+                    connection.addToReceivedBuffer(
+                        KeepAliveFrameCodec.encode(
+                            serverState.allocator, true, 0, Unpooled.EMPTY_BUFFER)));
+
+    virtualTimeScheduler.advanceTimeBy(Duration.ofMillis(KEEP_ALIVE_TIMEOUT * 2));
+
+    RSocket rSocket = serverState.rSocket();
+
+    Assertions.assertThat(rSocket.isDisposed()).isFalse();
+
+    disposable.dispose();
+
+    serverState.connection.dispose();
+    serverState.rSocket.dispose();
+
+    Assertions.assertThat(serverState.connection.getSent()).allMatch(ByteBuf::release);
+
+    serverState.allocator.assertHasNoLeaks();
   }
 
   private boolean keepAliveFrame(ByteBuf frame) {

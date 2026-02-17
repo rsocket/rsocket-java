@@ -181,6 +181,19 @@ public abstract class KeepAliveSupport implements KeepAliveFramesAcceptor {
     }
   }
 
+  public static final class ServerKeepAliveSupport extends KeepAliveSupport {
+
+    public ServerKeepAliveSupport(
+        ByteBufAllocator allocator, int keepAliveInterval, int keepAliveTimeout) {
+      super(allocator, keepAliveInterval, keepAliveTimeout);
+    }
+
+    @Override
+    void onIntervalTick() {
+      tryTimeout();
+    }
+  }
+
   public static final class KeepAlive {
     private final Duration tickPeriod;
     private final Duration timeoutMillis;
