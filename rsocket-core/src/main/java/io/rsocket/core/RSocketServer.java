@@ -456,7 +456,8 @@ public final class RSocketServer {
                   requesterLeaseTracker,
                   requesterOnAllClosedSink,
                   Mono.whenDelayError(
-                      responderOnAllClosedSink.asMono(), requesterOnAllClosedSink.asMono()));
+                      responderOnAllClosedSink.asMono(), requesterOnAllClosedSink.asMono()),
+                  true);
 
           RSocket wrappedRSocketRequester = interceptors.initRequester(rSocketRequester);
 

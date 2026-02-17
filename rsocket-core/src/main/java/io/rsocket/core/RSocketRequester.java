@@ -17,6 +17,7 @@
 package io.rsocket.core;
 
 import static io.rsocket.keepalive.KeepAliveSupport.ClientKeepAliveSupport;
+import static io.rsocket.keepalive.KeepAliveSupport.ServerKeepAliveSupport;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.util.collection.IntObjectMap;
@@ -85,6 +86,38 @@ class RSocketRequester extends RequesterResponderSupport implements RSocket {
       @Nullable RequesterLeaseTracker requesterLeaseTracker,
       Sinks.Empty<Void> onThisSideClosedSink,
       Mono<Void> onAllClosed) {
+    this(
+        connection,
+        payloadDecoder,
+        streamIdSupplier,
+        mtu,
+        maxFrameLength,
+        maxInboundPayloadSize,
+        keepAliveTickPeriod,
+        keepAliveAckTimeout,
+        keepAliveHandler,
+        requestInterceptorFunction,
+        requesterLeaseTracker,
+        onThisSideClosedSink,
+        onAllClosed,
+        false);
+  }
+
+  RSocketRequester(
+      DuplexConnection connection,
+      PayloadDecoder payloadDecoder,
+      StreamIdSupplier streamIdSupplier,
+      int mtu,
+      int maxFrameLength,
+      int maxInboundPayloadSize,
+      int keepAliveTickPeriod,
+      int keepAliveAckTimeout,
+      @Nullable KeepAliveHandler keepAliveHandler,
+      Function<RSocket, RequestInterceptor> requestInterceptorFunction,
+      @Nullable RequesterLeaseTracker requesterLeaseTracker,
+      Sinks.Empty<Void> onThisSideClosedSink,
+      Mono<Void> onAllClosed,
+      boolean serverSide) {
     super(
         mtu,
         maxFrameLength,
@@ -105,7 +138,11 @@ class RSocketRequester extends RequesterResponderSupport implements RSocket {
 
     if (keepAliveTickPeriod != 0 && keepAliveHandler != null) {
       KeepAliveSupport keepAliveSupport =
-          new ClientKeepAliveSupport(this.getAllocator(), keepAliveTickPeriod, keepAliveAckTimeout);
+          serverSide
+              ? new ServerKeepAliveSupport(
+                  this.getAllocator(), keepAliveTickPeriod, keepAliveAckTimeout)
+              : new ClientKeepAliveSupport(
+                  this.getAllocator(), keepAliveTickPeriod, keepAliveAckTimeout);
       this.keepAliveFramesAcceptor =
           keepAliveHandler.start(
               keepAliveSupport,
