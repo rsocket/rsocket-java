@@ -42,3 +42,38 @@ In practice, that means a future `CONNECT`-based RSocket transport likely needs 
 - keep `POST` as the default transport contract until the `CONNECT` path is validated end-to-end
 - if `CONNECT` is revisited, start with a dedicated experiment around response-header timing and remote settings negotiation
 - add a focused handshake-level test before changing the public default again
+
+## Repeatable local checks
+
+The repository now includes a small helper script for the HTTP/3 ping/pong fixtures:
+
+- [scripts/http3-pingpong.sh](../scripts/http3-pingpong.sh)
+
+It creates the temporary Gradle init scripts needed to forward `RSOCKET_*` properties into both the
+`Test` workers and the `JavaExec`-based pong server task, which makes the local loop repeatable.
+
+Examples:
+
+```bash
+./scripts/http3-pingpong.sh integration
+./scripts/http3-pingpong.sh pong-server
+./scripts/http3-pingpong.sh request-response 1000
+./scripts/http3-pingpong.sh request-stream 100
+./scripts/http3-pingpong.sh all
+```
+
+The `all` command starts the HTTP/3 pong server in the background, waits for the UDP port to bind,
+then runs:
+
+- `Http3TransportIntegrationTest`
+- `Http3Ping.requestResponseTest`
+- `Http3Ping.requestStreamTest`
+
+Useful environment overrides:
+
+- `RSOCKET_HTTP3_PORT`
+- `RSOCKET_HTTP3_BIND_HOST`
+- `RSOCKET_HTTP3_CLIENT_HOST`
+- `RSOCKET_HTTP3_PATH`
+- `RSOCKET_HTTP3_REQUEST_RESPONSE_INTERACTIONS`
+- `RSOCKET_HTTP3_REQUEST_STREAM_INTERACTIONS`

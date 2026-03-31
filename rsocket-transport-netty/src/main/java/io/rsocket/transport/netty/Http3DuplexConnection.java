@@ -28,9 +28,9 @@ import io.netty.incubator.codec.quic.QuicStreamChannel;
 import io.rsocket.DuplexConnection;
 import io.rsocket.RSocketErrorException;
 import io.rsocket.frame.ErrorFrameCodec;
+import io.rsocket.frame.FrameLengthCodec;
 import io.rsocket.internal.BaseDuplexConnection;
 import io.rsocket.internal.UnboundedProcessor;
-import java.nio.channels.ClosedChannelException;
 import java.net.SocketAddress;
 import java.util.Objects;
 import reactor.core.publisher.Flux;
@@ -41,6 +41,7 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
   private final String side;
   private final Channel connection;
   private final UnboundedProcessor inbound;
+  private ByteBuf inboundBuffer;
 
   public Http3DuplexConnection(Channel connection) {
     this("unknown", connection);
@@ -50,6 +51,16 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
     this.connection = Objects.requireNonNull(connection, "connection must not be null");
     this.side = side;
     this.inbound = new UnboundedProcessor();
+    this.connection
+        .closeFuture()
+        .addListener(
+            future -> {
+              if (future.isSuccess()) {
+                onClose.tryEmitEmpty();
+              } else {
+                onClose.tryEmitError(future.cause());
+              }
+            });
 
     Flux.from(sender)
         .concatMap(
@@ -117,16 +128,50 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
   @Override
   public void sendErrorAndClose(RSocketErrorException e) {
     final ByteBuf errorFrame = ErrorFrameCodec.encode(alloc(), 0, e);
-    sender.tryEmitFinal(errorFrame);
+    sender.tryEmitFinal(FrameLengthCodec.encode(alloc(), errorFrame.readableBytes(), errorFrame));
+  }
+
+  @Override
+  public void sendFrame(int streamId, ByteBuf frame) {
+    super.sendFrame(streamId, FrameLengthCodec.encode(alloc(), frame.readableBytes(), frame));
   }
 
   public void handleHeaders(Http3HeadersFrame frame) {
   }
 
   public void handleData(Http3DataFrame frame) {
-    ByteBuf byteBuf = frame.content().retain();
-    frame.release();
-    inbound.onNext(byteBuf);
+    try {
+      ByteBuf content = frame.content();
+      if (!content.isReadable()) {
+        return;
+      }
+
+      if (inboundBuffer == null) {
+        inboundBuffer = alloc().buffer(content.readableBytes());
+      }
+      inboundBuffer.writeBytes(content, content.readerIndex(), content.readableBytes());
+
+      while (inboundBuffer.readableBytes() >= FrameLengthCodec.FRAME_LENGTH_SIZE) {
+        inboundBuffer.markReaderIndex();
+        int frameLength = FrameLengthCodec.length(inboundBuffer);
+        if (inboundBuffer.readableBytes() < FrameLengthCodec.FRAME_LENGTH_SIZE + frameLength) {
+          inboundBuffer.resetReaderIndex();
+          break;
+        }
+
+        inboundBuffer.skipBytes(FrameLengthCodec.FRAME_LENGTH_SIZE);
+        inbound.onNext(inboundBuffer.readRetainedSlice(frameLength));
+      }
+
+      if (inboundBuffer.isReadable()) {
+        inboundBuffer.discardReadBytes();
+      } else {
+        inboundBuffer.release();
+        inboundBuffer = null;
+      }
+    } finally {
+      frame.release();
+    }
   }
 
   public void handleError(Throwable cause) {
@@ -135,8 +180,8 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
   }
 
   public void handleInputClosed() {
-    inbound.onError(new ClosedChannelException());
-    onClose.tryEmitEmpty();
+    // HTTP/3 request streams can observe half-close on the inbound side while the
+    // opposite direction is still expected to deliver response frames.
   }
 
   @Override

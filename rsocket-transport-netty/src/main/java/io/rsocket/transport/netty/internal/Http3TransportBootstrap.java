@@ -147,10 +147,11 @@ public final class Http3TransportBootstrap {
                                     protected void channelInputClosed(ChannelHandlerContext ctx) {
                                       if (holder[0] != null) {
                                         holder[0].handleInputClosed();
+                                      } else {
+                                        established.tryEmitError(
+                                            new IllegalStateException(
+                                                "HTTP/3 transport closed before handshake completed"));
                                       }
-                                      established.tryEmitError(
-                                          new IllegalStateException(
-                                              "HTTP/3 transport closed before handshake completed"));
                                     }
 
                                     @Override
@@ -363,7 +364,8 @@ public final class Http3TransportBootstrap {
         response.headers().status("200").add("content-type", config.contentType());
         ctx.writeAndFlush(response);
         established = true;
-        acceptor.apply(connection).doFinally(__ -> ctx.close()).subscribe(null, t -> ctx.close());
+        acceptor.apply(connection).subscribe(null, t -> ctx.close());
+        connection.onClose().doFinally(__ -> ctx.close()).subscribe();
         return;
       }
 
