@@ -49,7 +49,6 @@ import reactor.core.publisher.Mono;
 import reactor.netty.Connection;
 
 public final class Http3TransportBootstrap {
-
   private Http3TransportBootstrap() {}
 
   public static Mono<DuplexConnection> connectClient(
