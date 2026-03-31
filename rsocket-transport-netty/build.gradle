@@ -26,10 +26,19 @@ if (osdetector.classifier in ["linux-x86_64", "linux-aarch_64", "osx-x86_64", "o
     os_suffix = "::" + osdetector.classifier
 }
 
+def netty_incubator_quic_version = "0.0.72.Final"
+def netty_incubator_http3_version = "0.0.29.Final"
+
 dependencies {
     api project(':rsocket-core')
     api "io.projectreactor.netty:reactor-netty-core"
     api "io.projectreactor.netty:reactor-netty-http"
+    implementation "io.netty.incubator:netty-incubator-codec-classes-quic:${netty_incubator_quic_version}"
+    implementation "io.netty.incubator:netty-incubator-codec-http3:${netty_incubator_http3_version}"
+    runtimeOnly "io.netty.incubator:netty-incubator-codec-native-quic:${netty_incubator_quic_version}"
+    if (os_suffix) {
+        runtimeOnly(group: "io.netty.incubator", name: "netty-incubator-codec-native-quic", version: netty_incubator_quic_version, classifier: osdetector.classifier)
+    }
     api 'org.slf4j:slf4j-api'
 
     testImplementation project(':rsocket-test')

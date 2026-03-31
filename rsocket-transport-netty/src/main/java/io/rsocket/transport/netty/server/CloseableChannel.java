@@ -52,6 +52,10 @@ public final class CloseableChannel implements Closeable {
     this.channel = Objects.requireNonNull(channel, "channel must not be null");
   }
 
+  public static CloseableChannel from(DisposableChannel channel) {
+    return new CloseableChannel(channel);
+  }
+
   /**
    * Return local server selector channel address.
    *
