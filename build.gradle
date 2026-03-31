@@ -17,11 +17,13 @@
 plugins {
     id 'com.github.sherter.google-java-format' version '0.9' apply false
     id 'me.champeau.jmh' version '0.7.1' apply false
-    id 'io.spring.dependency-management' version '1.1.0' apply false
+    id 'io.spring.dependency-management' version '1.1.7' apply false
     id 'io.morethan.jmhreport' version '0.9.0' apply false
     id 'io.github.reyerizo.gradle.jcstress' version '0.8.15' apply false
     id 'com.github.vlsi.gradle-extensions'  version '1.89' apply false
 }
+
+def compositeConsumer = System.getProperty("rsocket.java.composite.consumer")
 
 boolean isCiServer = ["CI", "CONTINUOUS_INTEGRATION", "TRAVIS", "CIRCLECI", "bamboo_planKey", "GITHUB_ACTION"].with {
     retainAll(System.getenv().keySet())
@@ -226,12 +228,12 @@ subprojects {
 
     plugins.withType(JavaLibraryPlugin) {
         task sourcesJar(type: Jar) {
-            classifier 'sources'
+            archiveClassifier.set('sources')
             from sourceSets.main.allJava
         }
 
         task javadocJar(type: Jar, dependsOn: javadoc) {
-            classifier 'javadoc'
+            archiveClassifier.set('javadoc')
             from javadoc.destinationDir
         }
 
@@ -249,7 +251,9 @@ subprojects {
     }
 }
 
-apply from: "${rootDir}/gradle/publications.gradle"
+if (compositeConsumer == null) {
+    apply from: "${rootDir}/gradle/publications.gradle"
+}
 
 buildScan {
     termsOfServiceUrl = 'https://gradle.com/terms-of-service'

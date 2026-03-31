@@ -19,6 +19,9 @@ plugins {
 
 rootProject.name = 'rsocket-java'
 
+def compositeConsumer = System.getProperty("rsocket.java.composite.consumer")
+def includeAuxiliaryProjects = compositeConsumer == null
+
 include 'rsocket-core'
 include 'rsocket-load-balancer'
 include 'rsocket-micrometer'
@@ -27,8 +30,10 @@ include 'rsocket-transport-local'
 include 'rsocket-transport-netty'
 include 'rsocket-bom'
 
-include 'rsocket-examples'
-include 'benchmarks'
+if (includeAuxiliaryProjects) {
+    include 'rsocket-examples'
+    include 'benchmarks'
+}
 
 
 
@@ -38,4 +43,3 @@ gradleEnterprise {
         termsOfServiceAgree = 'yes'
     }
 }
-
