@@ -59,9 +59,13 @@ public final class QuicDuplexConnection extends BaseDuplexConnection {
               public void channelRead(ChannelHandlerContext ctx, Object msg) {
                 if (msg instanceof ByteBuf) {
                   ByteBuf byteBuf = (ByteBuf) msg;
-                  ByteBuf frame = FrameLengthCodec.frame(byteBuf).retain();
-                  byteBuf.release();
-                  inbound.onNext(frame);
+                  ByteBuf frame = null;
+                  try {
+                    frame = FrameLengthCodec.frame(byteBuf).retain();
+                  } finally {
+                    byteBuf.release();
+                  }
+                  inbound.tryEmitNormal(frame);
                 } else {
                   ctx.fireChannelRead(msg);
                 }
@@ -69,13 +73,13 @@ public final class QuicDuplexConnection extends BaseDuplexConnection {
 
               @Override
               public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-                inbound.onError(cause);
+                inbound.tryEmitError(cause);
                 onClose.tryEmitError(cause);
               }
 
               @Override
               public void channelInactive(ChannelHandlerContext ctx) {
-                inbound.onError(new ClosedChannelException());
+                inbound.tryEmitError(new ClosedChannelException());
                 onClose.tryEmitEmpty();
                 ctx.fireChannelInactive();
               }

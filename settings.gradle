@@ -28,6 +28,8 @@ include 'rsocket-micrometer'
 include 'rsocket-test'
 include 'rsocket-transport-local'
 include 'rsocket-transport-netty'
+include 'rsocket-transport-quic'
+include 'rsocket-transport-h3'
 include 'rsocket-bom'
 
 if (includeAuxiliaryProjects) {

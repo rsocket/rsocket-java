@@ -31,8 +31,15 @@ repositories {
 dependencies {
     implementation 'io.rsocket:rsocket-core:1.2.0-SNAPSHOT'
     implementation 'io.rsocket:rsocket-transport-netty:1.2.0-SNAPSHOT'
+    implementation 'io.rsocket:rsocket-transport-quic:1.2.0-SNAPSHOT' // optional QUIC transport
+    implementation 'io.rsocket:rsocket-transport-h3:1.2.0-SNAPSHOT' // optional HTTP/3 transport
 }
 ```
+
+For a minimal HTTP/3 `"PING" -> "PONG"` example, see
+[Http3PingPongIntegrationTest.java](rsocket-transport-h3/src/test/java/io/rsocket/transport/netty/Http3PingPongIntegrationTest.java)
+and the transport notes in
+[QUIC_HTTP3_TRANSPORTS.md](rsocket-transport-h3/QUIC_HTTP3_TRANSPORTS.md).
 
 Snapshots are available via [oss.jfrog.org](oss.jfrog.org) (OJO).
 
@@ -46,6 +53,8 @@ repositories {
 dependencies {
     implementation 'io.rsocket:rsocket-core:1.2.0-SNAPSHOT'
     implementation 'io.rsocket:rsocket-transport-netty:1.2.0-SNAPSHOT'
+    implementation 'io.rsocket:rsocket-transport-quic:1.2.0-SNAPSHOT' // optional QUIC transport
+    implementation 'io.rsocket:rsocket-transport-h3:1.2.0-SNAPSHOT' // optional HTTP/3 transport
 }
 ```
 

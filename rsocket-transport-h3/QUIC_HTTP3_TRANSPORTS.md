@@ -1,9 +1,10 @@
 # QUIC and HTTP/3 transport notes
 
-This module now contains prototype Netty transports for:
+This module contains the prototype Netty HTTP/3 transport for:
 
-- `quic://` via `QuicClientTransport` and `QuicServerTransport`
 - `h3://` via `Http3ClientTransport` and `Http3ServerTransport`
+
+The shared QUIC transport now lives in the sibling `rsocket-transport-quic` artifact.
 
 ## Current HTTP/3 transport contract
 
@@ -57,6 +58,7 @@ Examples:
 ```bash
 ./scripts/http3-pingpong.sh integration
 ./scripts/http3-pingpong.sh pong-server
+./scripts/http3-pingpong.sh ping-pong
 ./scripts/http3-pingpong.sh request-response 1000
 ./scripts/http3-pingpong.sh request-stream 100
 ./scripts/http3-pingpong.sh all
@@ -65,6 +67,7 @@ Examples:
 The `all` command starts the HTTP/3 pong server in the background, waits for the UDP port to bind,
 then runs:
 
+- `Http3PingPongIntegrationTest`
 - `Http3TransportIntegrationTest`
 - `Http3Ping.requestResponseTest`
 - `Http3Ping.requestStreamTest`
@@ -77,3 +80,25 @@ Useful environment overrides:
 - `RSOCKET_HTTP3_PATH`
 - `RSOCKET_HTTP3_REQUEST_RESPONSE_INTERACTIONS`
 - `RSOCKET_HTTP3_REQUEST_STREAM_INTERACTIONS`
+
+## Minimal ping-pong example
+
+For the clearest end-to-end HTTP/3 example in the repository, see:
+
+- [Http3PingPongIntegrationTest.java](src/test/java/io/rsocket/transport/netty/Http3PingPongIntegrationTest.java)
+
+That test keeps the scenario intentionally small:
+
+- starts an `Http3ServerTransport`
+- sends `"PING"` from the client with `requestResponse`
+- asserts the server receives `"PING"`
+- returns `"PONG"`
+- asserts the client receives `"PONG"`
+
+You can run just that test with:
+
+```bash
+JAVA_HOME=$(/usr/libexec/java_home -v 13) ./gradlew --no-daemon --console=plain \
+  :rsocket-transport-h3:test \
+  --tests 'io.rsocket.transport.netty.Http3PingPongIntegrationTest'
+```

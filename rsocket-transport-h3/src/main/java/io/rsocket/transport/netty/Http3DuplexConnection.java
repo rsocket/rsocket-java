@@ -55,6 +55,7 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
         .closeFuture()
         .addListener(
             future -> {
+              releaseInboundBuffer();
               if (future.isSuccess()) {
                 onClose.tryEmitEmpty();
               } else {
@@ -80,7 +81,8 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
             1)
         .doOnError(
             throwable -> {
-              inbound.onError(throwable);
+              releaseInboundBuffer();
+              inbound.tryEmitError(throwable);
               onClose.tryEmitError(throwable);
               this.connection.close();
             })
@@ -112,6 +114,7 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
 
   @Override
   protected void doOnClose() {
+    releaseInboundBuffer();
     connection.close();
   }
 
@@ -160,14 +163,13 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
         }
 
         inboundBuffer.skipBytes(FrameLengthCodec.FRAME_LENGTH_SIZE);
-        inbound.onNext(inboundBuffer.readRetainedSlice(frameLength));
+        inbound.tryEmitNormal(inboundBuffer.readRetainedSlice(frameLength));
       }
 
       if (inboundBuffer.isReadable()) {
         inboundBuffer.discardReadBytes();
       } else {
-        inboundBuffer.release();
-        inboundBuffer = null;
+        releaseInboundBuffer();
       }
     } finally {
       frame.release();
@@ -175,13 +177,21 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
   }
 
   public void handleError(Throwable cause) {
-    inbound.onError(cause);
+    releaseInboundBuffer();
+    inbound.tryEmitError(cause);
     onClose.tryEmitError(cause);
   }
 
   public void handleInputClosed() {
     // HTTP/3 request streams can observe half-close on the inbound side while the
     // opposite direction is still expected to deliver response frames.
+  }
+
+  private void releaseInboundBuffer() {
+    if (inboundBuffer != null) {
+      inboundBuffer.release();
+      inboundBuffer = null;
+    }
   }
 
   @Override

@@ -18,27 +18,12 @@ plugins {
     id 'java-library'
     id 'maven-publish'
     id 'signing'
-    id "com.google.osdetector" version "1.4.0"
 }
-
-def os_suffix = ""
-if (osdetector.classifier in ["linux-x86_64", "linux-aarch_64", "osx-x86_64", "osx-aarch_64", "windows-x86_64"]) {
-    os_suffix = "::" + osdetector.classifier
-}
-
-def netty_incubator_quic_version = "0.0.73.Final"
-def netty_incubator_http3_version = "0.0.30.Final"
 
 dependencies {
     api project(':rsocket-core')
     api "io.projectreactor.netty:reactor-netty-core"
     api "io.projectreactor.netty:reactor-netty-http"
-    implementation "io.netty.incubator:netty-incubator-codec-classes-quic:${netty_incubator_quic_version}"
-    implementation "io.netty.incubator:netty-incubator-codec-http3:${netty_incubator_http3_version}"
-    runtimeOnly "io.netty.incubator:netty-incubator-codec-native-quic:${netty_incubator_quic_version}"
-    if (os_suffix) {
-        runtimeOnly(group: "io.netty.incubator", name: "netty-incubator-codec-native-quic", version: netty_incubator_quic_version, classifier: osdetector.classifier)
-    }
     api 'org.slf4j:slf4j-api'
 
     testImplementation project(':rsocket-test')
@@ -52,7 +37,7 @@ dependencies {
     testRuntimeOnly 'org.bouncycastle:bcpkix-jdk15on'
     testRuntimeOnly 'ch.qos.logback:logback-classic'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
-    testRuntimeOnly 'io.netty:netty-tcnative-boringssl-static' + os_suffix
+    testRuntimeOnly 'io.netty:netty-tcnative-boringssl-static'
 }
 
 jar {

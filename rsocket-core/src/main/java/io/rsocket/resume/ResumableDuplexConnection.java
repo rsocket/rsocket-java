@@ -241,7 +241,7 @@ public class ResumableDuplexConnection extends Flux<ByteBuf>
     if (activeConnection == DisposedConnection.INSTANCE) {
       return;
     }
-    savableFramesSender.onComplete();
+    savableFramesSender.tryEmitComplete();
     activeConnection
         .onClose()
         .subscribe(
@@ -262,7 +262,7 @@ public class ResumableDuplexConnection extends Flux<ByteBuf>
     if (activeConnection == DisposedConnection.INSTANCE) {
       return;
     }
-    savableFramesSender.onComplete();
+    savableFramesSender.tryEmitComplete();
     nextConnection
         .onClose()
         .subscribe(
