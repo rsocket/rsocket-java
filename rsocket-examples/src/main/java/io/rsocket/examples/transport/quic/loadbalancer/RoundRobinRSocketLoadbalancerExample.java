@@ -21,6 +21,7 @@ import io.rsocket.core.RSocketServer;
 import io.rsocket.loadbalance.LoadbalanceRSocketClient;
 import io.rsocket.loadbalance.LoadbalanceTarget;
 import io.rsocket.examples.transport.quic.QuicTransportFactory;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
 import io.rsocket.transport.netty.server.CloseableChannel;
 import io.rsocket.util.DefaultPayload;
 import java.time.Duration;
@@ -98,12 +99,19 @@ public class RoundRobinRSocketLoadbalancerExample {
     RSocketClient rSocketClient =
         LoadbalanceRSocketClient.builder(producer).roundRobinLoadbalanceStrategy().build();
 
-    for (int i = 0; i < 10000; i++) {
-      try {
-        rSocketClient.requestResponse(Mono.just(DefaultPayload.create("test" + i))).block();
-      } catch (Throwable t) {
-        // no ops
+    try {
+      for (int i = 0; i < 10000; i++) {
+        try {
+          rSocketClient.requestResponse(Mono.just(DefaultPayload.create("test" + i))).block();
+        } catch (Throwable t) {
+          // no ops
+        }
       }
+    } finally {
+      ExampleLifecycle.close(rSocketClient);
+      ExampleLifecycle.close(server1);
+      ExampleLifecycle.close(server2);
+      ExampleLifecycle.close(server3);
     }
   }
 }

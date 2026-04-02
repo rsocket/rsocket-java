@@ -22,6 +22,7 @@ import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketConnector;
 import io.rsocket.core.RSocketServer;
 import io.rsocket.examples.transport.quic.QuicTransportFactory;
+import io.rsocket.transport.netty.server.CloseableChannel;
 import io.rsocket.util.DefaultPayload;
 import java.time.Duration;
 import org.slf4j.Logger;
@@ -31,6 +32,7 @@ import reactor.core.publisher.Flux;
 public final class ChannelEchoClient {
 
   private static final Logger logger = LoggerFactory.getLogger(ChannelEchoClient.class);
+  private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
 
   public static void main(String[] args) {
 
@@ -42,19 +44,26 @@ public final class ChannelEchoClient {
                     .map(s -> "Echo: " + s)
                     .map(DefaultPayload::create));
 
-    RSocketServer.create(echoAcceptor).bindNow(QuicTransportFactory.server("localhost", 7000));
+    CloseableChannel server =
+        RSocketServer.create(echoAcceptor).bindNow(QuicTransportFactory.server("localhost", 7000));
 
     RSocket socket =
         RSocketConnector.connectWith(QuicTransportFactory.client("localhost", 7000)).block();
 
-    socket
-        .requestChannel(
-            Flux.interval(Duration.ofMillis(1000)).map(i -> DefaultPayload.create("Hello")))
-        .map(Payload::getDataUtf8)
-        .doOnNext(logger::debug)
-        .take(10)
-        .doFinally(signalType -> socket.dispose())
-        .then()
-        .block();
+    try {
+      socket
+          .requestChannel(
+              Flux.interval(Duration.ofMillis(1000)).map(i -> DefaultPayload.create("Hello")))
+          .map(Payload::getDataUtf8)
+          .doOnNext(logger::debug)
+          .take(10)
+          .then()
+          .block();
+    } finally {
+      socket.dispose();
+      socket.onClose().block(CLOSE_TIMEOUT);
+      server.dispose();
+      server.onClose().block(CLOSE_TIMEOUT);
+    }
   }
 }

@@ -27,6 +27,8 @@ import io.rsocket.metadata.RoutingMetadata;
 import io.rsocket.metadata.TaggingMetadataCodec;
 import io.rsocket.metadata.WellKnownMimeType;
 import io.rsocket.examples.transport.quic.QuicTransportFactory;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
+import io.rsocket.transport.netty.server.CloseableChannel;
 import io.rsocket.util.ByteBufPayload;
 import java.util.Collections;
 import org.slf4j.Logger;
@@ -37,22 +39,24 @@ public class RoutingMetadataExample {
   static final Logger logger = LoggerFactory.getLogger(RoutingMetadataExample.class);
 
   public static void main(String[] args) {
-    RSocketServer.create(
-            SocketAcceptor.forRequestResponse(
-                payload -> {
-                  final String route = decodeRoute(payload.sliceMetadata());
+    CloseableChannel server =
+        RSocketServer.create(
+                SocketAcceptor.forRequestResponse(
+                    payload -> {
+                      final String route = decodeRoute(payload.sliceMetadata());
 
-                  logger.info("Received RequestResponse[route={}]", route);
+                      logger.info("Received RequestResponse[route={}]", route);
 
-                  payload.release();
+                      payload.release();
 
-                  if ("my.test.route".equals(route)) {
-                    return Mono.just(ByteBufPayload.create("Hello From My Test Route"));
-                  }
+                      if ("my.test.route".equals(route)) {
+                        return Mono.just(ByteBufPayload.create("Hello From My Test Route"));
+                      }
 
-                  return Mono.error(new IllegalArgumentException("Route " + route + " not found"));
-                }))
-        .bindNow(QuicTransportFactory.server("localhost", 7000));
+                      return Mono.error(
+                          new IllegalArgumentException("Route " + route + " not found"));
+                    }))
+            .bindNow(QuicTransportFactory.server("localhost", 7000));
 
     RSocket socket =
         RSocketConnector.create()
@@ -66,12 +70,17 @@ public class RoutingMetadataExample {
     final ByteBuf routeMetadata =
         TaggingMetadataCodec.createTaggingContent(
             ByteBufAllocator.DEFAULT, Collections.singletonList("my.test.route"));
-    socket
-        .requestResponse(
-            ByteBufPayload.create(
-                ByteBufUtil.writeUtf8(ByteBufAllocator.DEFAULT, "HelloWorld"), routeMetadata))
-        .log()
-        .block();
+    try {
+      socket
+          .requestResponse(
+              ByteBufPayload.create(
+                  ByteBufUtil.writeUtf8(ByteBufAllocator.DEFAULT, "HelloWorld"), routeMetadata))
+          .log()
+          .block();
+    } finally {
+      ExampleLifecycle.close(socket);
+      ExampleLifecycle.close(server);
+    }
   }
 
   static String decodeRoute(ByteBuf metadata) {

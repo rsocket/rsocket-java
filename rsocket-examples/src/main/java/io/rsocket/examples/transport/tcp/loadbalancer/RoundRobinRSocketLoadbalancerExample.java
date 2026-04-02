@@ -18,6 +18,7 @@ package io.rsocket.examples.transport.tcp.loadbalancer;
 import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketClient;
 import io.rsocket.core.RSocketServer;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
 import io.rsocket.loadbalance.LoadbalanceRSocketClient;
 import io.rsocket.loadbalance.LoadbalanceTarget;
 import io.rsocket.transport.netty.client.TcpClientTransport;
@@ -99,12 +100,19 @@ public class RoundRobinRSocketLoadbalancerExample {
     RSocketClient rSocketClient =
         LoadbalanceRSocketClient.builder(producer).roundRobinLoadbalanceStrategy().build();
 
-    for (int i = 0; i < 10000; i++) {
-      try {
-        rSocketClient.requestResponse(Mono.just(DefaultPayload.create("test" + i))).block();
-      } catch (Throwable t) {
-        // no ops
+    try {
+      for (int i = 0; i < 10000; i++) {
+        try {
+          rSocketClient.requestResponse(Mono.just(DefaultPayload.create("test" + i))).block();
+        } catch (Throwable t) {
+          // no ops
+        }
       }
+    } finally {
+      ExampleLifecycle.close(rSocketClient);
+      ExampleLifecycle.close(server1);
+      ExampleLifecycle.close(server2);
+      ExampleLifecycle.close(server3);
     }
   }
 }

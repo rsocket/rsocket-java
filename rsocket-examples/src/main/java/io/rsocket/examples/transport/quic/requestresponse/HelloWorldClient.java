@@ -22,6 +22,7 @@ import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketConnector;
 import io.rsocket.core.RSocketServer;
 import io.rsocket.examples.transport.quic.QuicTransportFactory;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
 import io.rsocket.transport.netty.server.CloseableChannel;
 import io.rsocket.util.DefaultPayload;
 import org.slf4j.Logger;
@@ -58,16 +59,18 @@ public final class HelloWorldClient {
                 QuicTransportFactory.client("127.0.0.1", server.address().getPort()))
             .block();
 
-    for (int i = 0; i < 3; i++) {
-      socket
-          .requestResponse(DefaultPayload.create("Hello"))
-          .map(Payload::getDataUtf8)
-          .onErrorReturn("error")
-          .doOnNext(logger::debug)
-          .block();
+    try {
+      for (int i = 0; i < 3; i++) {
+        socket
+            .requestResponse(DefaultPayload.create("Hello"))
+            .map(Payload::getDataUtf8)
+            .onErrorReturn("error")
+            .doOnNext(logger::debug)
+            .block();
+      }
+    } finally {
+      ExampleLifecycle.close(socket);
+      ExampleLifecycle.close(server);
     }
-
-    socket.dispose();
-    server.dispose();
   }
 }

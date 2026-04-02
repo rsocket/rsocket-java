@@ -22,6 +22,8 @@ import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketConnector;
 import io.rsocket.core.RSocketServer;
 import io.rsocket.examples.transport.quic.QuicTransportFactory;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
+import io.rsocket.transport.netty.server.CloseableChannel;
 import io.rsocket.util.DefaultPayload;
 import java.time.Duration;
 import java.util.concurrent.BlockingQueue;
@@ -54,8 +56,9 @@ public class TaskProcessingWithServerSideNotificationsExample {
     BackgroundWorker backgroundWorker =
         new BackgroundWorker(tasksProcessor.asFlux(), idToCompletedTasksMap, idToRSocketMap);
 
-    RSocketServer.create(new TasksAcceptor(tasksProcessor, idToCompletedTasksMap, idToRSocketMap))
-        .bindNow(QuicTransportFactory.server(9991));
+    CloseableChannel server =
+        RSocketServer.create(new TasksAcceptor(tasksProcessor, idToCompletedTasksMap, idToRSocketMap))
+            .bindNow(QuicTransportFactory.server(9991));
 
     Logger logger = LoggerFactory.getLogger("RSocket.Client.ID[Test]");
 
@@ -71,24 +74,34 @@ public class TaskProcessingWithServerSideNotificationsExample {
                     }))
             .connect(QuicTransportFactory.client(9991));
 
-    RSocket rSocketRequester1 = rSocketMono.block();
+    RSocket rSocketRequester1 = null;
+    RSocket rSocketRequester2 = null;
+    try {
+      rSocketRequester1 = rSocketMono.block();
 
-    for (int i = 0; i < 10; i++) {
-      rSocketRequester1.fireAndForget(DefaultPayload.create("task" + i)).block();
+      for (int i = 0; i < 10; i++) {
+        rSocketRequester1.fireAndForget(DefaultPayload.create("task" + i)).block();
+      }
+
+      Thread.sleep(4000);
+
+      ExampleLifecycle.close(rSocketRequester1);
+      logger.info("Disposed");
+
+      Thread.sleep(4000);
+
+      rSocketRequester2 = rSocketMono.block();
+
+      logger.info("Reconnected");
+
+      Thread.sleep(10000);
+    } finally {
+      ExampleLifecycle.close(rSocketRequester2);
+      ExampleLifecycle.close(rSocketRequester1);
+      tasksProcessor.tryEmitComplete();
+      backgroundWorker.cancel();
+      ExampleLifecycle.close(server);
     }
-
-    Thread.sleep(4000);
-
-    rSocketRequester1.dispose();
-    logger.info("Disposed");
-
-    Thread.sleep(4000);
-
-    RSocket rSocketRequester2 = rSocketMono.block();
-
-    logger.info("Reconnected");
-
-    Thread.sleep(10000);
   }
 
   static class BackgroundWorker extends BaseSubscriber<Task> {
@@ -103,7 +116,6 @@ public class TaskProcessingWithServerSideNotificationsExample {
       this.idToCompletedTasksMap = idToCompletedTasksMap;
       this.idToRSocketMap = idToRSocketMap;
 
-      // mimic a long running task processing
       taskProducer
           .concatMap(
               t ->
