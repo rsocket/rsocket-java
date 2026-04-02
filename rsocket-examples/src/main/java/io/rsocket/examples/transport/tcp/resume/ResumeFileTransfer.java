@@ -22,6 +22,10 @@ import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketConnector;
 import io.rsocket.core.RSocketServer;
 import io.rsocket.core.Resume;
+import io.rsocket.examples.transport.support.ResumeExampleSupport;
+import io.rsocket.examples.transport.support.ResumeFiles;
+import io.rsocket.examples.transport.support.ResumeRequest;
+import io.rsocket.examples.transport.support.ResumeRequestCodec;
 import io.rsocket.transport.netty.client.TcpClientTransport;
 import io.rsocket.transport.netty.server.CloseableChannel;
 import io.rsocket.transport.netty.server.TcpServerTransport;
@@ -33,9 +37,14 @@ import reactor.core.publisher.Flux;
 import reactor.util.retry.Retry;
 
 public class ResumeFileTransfer {
+  private static final String HOST = "localhost";
+  private static final int CHUNK_SIZE = 16;
+  private static final String INPUT_FILE = "lorem.txt";
+  private static final String OUTPUT_FILE = "build/lorem_output_tcp.txt";
 
   /*amount of file chunks requested by subscriber: n, refilled on n/2 of received items*/
   private static final int PREFETCH_WINDOW_SIZE = 4;
+  private static final Duration FILE_CHUNK_DELAY = Duration.ofMillis(50);
   private static final Logger logger = LoggerFactory.getLogger(ResumeFileTransfer.class);
 
   public static void main(String[] args) {
@@ -47,73 +56,39 @@ public class ResumeFileTransfer {
                 Retry.fixedDelay(Long.MAX_VALUE, Duration.ofSeconds(1))
                     .doBeforeRetry(s -> logger.debug("Disconnected. Trying to resume...")));
 
-    RequestCodec codec = new RequestCodec();
+    ResumeRequestCodec codec = new ResumeRequestCodec();
 
     CloseableChannel server =
         RSocketServer.create(
                 SocketAcceptor.forRequestStream(
                     payload -> {
-                      Request request = codec.decode(payload);
+                      ResumeRequest request = codec.decode(payload);
                       payload.release();
-                      String fileName = request.getFileName();
-                      int chunkSize = request.getChunkSize();
 
-                      Flux<Long> ticks = Flux.interval(Duration.ofMillis(500)).onBackpressureDrop();
+                      Flux<Long> ticks = Flux.interval(FILE_CHUNK_DELAY).onBackpressureDrop();
 
-                      return Files.fileSource(fileName, chunkSize)
+                      return ResumeFiles.fileSource(request.getFileName(), request.getChunkSize())
                           .map(DefaultPayload::create)
                           .zipWith(ticks, (p, tick) -> p)
                           .log("server");
                     }))
             .resume(resume)
-            .bindNow(TcpServerTransport.create("localhost", 8000));
+            .bindNow(TcpServerTransport.create(HOST, 0));
 
     RSocket client =
         RSocketConnector.create()
             .resume(resume)
-            .connect(TcpClientTransport.create("localhost", 8001))
+            .connect(TcpClientTransport.create(HOST, server.address().getPort()))
             .block();
 
-    client
-        .requestStream(codec.encode(new Request(16, "lorem.txt")))
-        .log("client")
-        .doFinally(s -> server.dispose())
-        .subscribe(Files.fileSink("rsocket-examples/build/lorem_output.txt", PREFETCH_WINDOW_SIZE));
-
-    server.onClose().block();
-  }
-
-  private static class RequestCodec {
-
-    public Payload encode(Request request) {
-      String encoded = request.getChunkSize() + ":" + request.getFileName();
-      return DefaultPayload.create(encoded);
-    }
-
-    public Request decode(Payload payload) {
-      String encoded = payload.getDataUtf8();
-      String[] chunkSizeAndFileName = encoded.split(":");
-      int chunkSize = Integer.parseInt(chunkSizeAndFileName[0]);
-      String fileName = chunkSizeAndFileName[1];
-      return new Request(chunkSize, fileName);
-    }
-  }
-
-  private static class Request {
-    private final int chunkSize;
-    private final String fileName;
-
-    public Request(int chunkSize, String fileName) {
-      this.chunkSize = chunkSize;
-      this.fileName = fileName;
-    }
-
-    public int getChunkSize() {
-      return chunkSize;
-    }
-
-    public String getFileName() {
-      return fileName;
+    try {
+      ResumeExampleSupport.runRequestStream(
+              client,
+              codec.encode(new ResumeRequest(CHUNK_SIZE, INPUT_FILE)),
+              ResumeFiles.fileSink(OUTPUT_FILE, PREFETCH_WINDOW_SIZE, () -> {}, __ -> {}))
+          .block();
+    } finally {
+      ResumeExampleSupport.shutdown(client, server, logger);
     }
   }
 }
