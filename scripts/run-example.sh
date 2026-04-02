@@ -49,7 +49,12 @@ fi
 cd "$ROOT_DIR"
 
 list_examples() {
-  rg -l 'public\s+static\s+void\s+main\s*\(' rsocket-examples/src/main/java/io/rsocket/examples \
+  if command -v rg >/dev/null 2>&1; then
+    rg -l 'public\s+static\s+void\s+main\s*\(' rsocket-examples/src/main/java/io/rsocket/examples
+  else
+    find rsocket-examples/src/main/java/io/rsocket/examples -type f -name '*.java' -print0 \
+      | xargs -0 grep -l 'public[[:space:]]\+static[[:space:]]\+void[[:space:]]\+main[[:space:]]*('
+  fi \
     | sort \
     | sed 's#rsocket-examples/src/main/java/##' \
     | sed 's#/#.#g' \
