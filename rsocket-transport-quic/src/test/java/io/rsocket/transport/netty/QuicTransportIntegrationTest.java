@@ -99,4 +99,72 @@ class QuicTransportIntegrationTest {
       certificate.delete();
     }
   }
+
+  @Test
+  void shouldReceiveMultipleFramesFromClient() throws Exception {
+    SelfSignedCertificate certificate = new SelfSignedCertificate();
+    QuicSslContext serverSslContext =
+        QuicSslContextBuilder.forServer(
+                certificate.privateKey(), null, certificate.certificate())
+            .applicationProtocols("rsocket")
+            .build();
+    QuicSslContext clientSslContext =
+        QuicSslContextBuilder.forClient()
+            .trustManager(InsecureTrustManagerFactory.INSTANCE)
+            .applicationProtocols("rsocket")
+            .build();
+
+    Sinks.One<DuplexConnection> accepted = Sinks.one();
+    CloseableChannel server =
+        QuicServerTransport.create(0)
+            .config(QuicTransportConfig.builder().sslContext(serverSslContext).build())
+            .start(
+                connection -> {
+                  accepted.tryEmitValue(connection);
+                  return connection.onClose();
+                })
+            .block(Duration.ofSeconds(10));
+
+    DuplexConnection client =
+        QuicClientTransport.create("127.0.0.1", server.address().getPort())
+            .config(
+                QuicTransportConfig.builder()
+                    .sslContext(clientSslContext)
+                    .validateCertificates(false)
+                    .build())
+            .connect()
+            .block(Duration.ofSeconds(10));
+
+    client.sendFrame(1, Unpooled.wrappedBuffer(new byte[] {1, 2, 3, 4}));
+    client.sendFrame(3, Unpooled.wrappedBuffer(new byte[] {5, 6, 7, 8}));
+
+    DuplexConnection serverConnection = accepted.asMono().block(Duration.ofSeconds(10));
+
+    java.util.List<ByteBuf> received =
+        serverConnection.receive().take(2).collectList().block(Duration.ofSeconds(10));
+    assertThat(received).hasSize(2);
+    ByteBuf first = received.get(0);
+    ByteBuf second = received.get(1);
+
+    try {
+      assertThat(first.readableBytes()).isEqualTo(4);
+      assertThat(first.readByte()).isEqualTo((byte) 1);
+      assertThat(first.readByte()).isEqualTo((byte) 2);
+      assertThat(first.readByte()).isEqualTo((byte) 3);
+      assertThat(first.readByte()).isEqualTo((byte) 4);
+
+      assertThat(second.readableBytes()).isEqualTo(4);
+      assertThat(second.readByte()).isEqualTo((byte) 5);
+      assertThat(second.readByte()).isEqualTo((byte) 6);
+      assertThat(second.readByte()).isEqualTo((byte) 7);
+      assertThat(second.readByte()).isEqualTo((byte) 8);
+    } finally {
+      first.release();
+      second.release();
+      client.dispose();
+      serverConnection.dispose();
+      server.dispose();
+      certificate.delete();
+    }
+  }
 }

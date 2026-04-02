@@ -41,6 +41,9 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
   private final String side;
   private final Channel connection;
   private final UnboundedProcessor inbound;
+  private final Object inboundBufferLock = new Object();
+  private boolean handlingInboundData;
+  private boolean inboundBufferReleasePending;
   private ByteBuf inboundBuffer;
 
   public Http3DuplexConnection(Channel connection) {
@@ -143,33 +146,53 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
   }
 
   public void handleData(Http3DataFrame frame) {
+    final ByteBuf buffer;
     try {
       ByteBuf content = frame.content();
       if (!content.isReadable()) {
         return;
       }
 
-      if (inboundBuffer == null) {
-        inboundBuffer = alloc().buffer(content.readableBytes());
+      synchronized (inboundBufferLock) {
+        if (inboundBuffer == null) {
+          inboundBuffer = alloc().buffer(content.readableBytes());
+        }
+        buffer = inboundBuffer;
+        handlingInboundData = true;
       }
-      inboundBuffer.writeBytes(content, content.readerIndex(), content.readableBytes());
 
-      while (inboundBuffer.readableBytes() >= FrameLengthCodec.FRAME_LENGTH_SIZE) {
-        inboundBuffer.markReaderIndex();
-        int frameLength = FrameLengthCodec.length(inboundBuffer);
-        if (inboundBuffer.readableBytes() < FrameLengthCodec.FRAME_LENGTH_SIZE + frameLength) {
-          inboundBuffer.resetReaderIndex();
+      buffer.writeBytes(content, content.readerIndex(), content.readableBytes());
+
+      while (buffer.readableBytes() >= FrameLengthCodec.FRAME_LENGTH_SIZE) {
+        buffer.markReaderIndex();
+        int frameLength = FrameLengthCodec.length(buffer);
+        if (buffer.readableBytes() < FrameLengthCodec.FRAME_LENGTH_SIZE + frameLength) {
+          buffer.resetReaderIndex();
           break;
         }
 
-        inboundBuffer.skipBytes(FrameLengthCodec.FRAME_LENGTH_SIZE);
-        inbound.tryEmitNormal(inboundBuffer.readRetainedSlice(frameLength));
+        buffer.skipBytes(FrameLengthCodec.FRAME_LENGTH_SIZE);
+        inbound.tryEmitNormal(buffer.readRetainedSlice(frameLength));
       }
 
-      if (inboundBuffer.isReadable()) {
-        inboundBuffer.discardReadBytes();
-      } else {
-        releaseInboundBuffer();
+      boolean shouldRelease;
+      synchronized (inboundBufferLock) {
+        handlingInboundData = false;
+        if (!inboundBufferReleasePending && buffer.isReadable()) {
+          buffer.discardReadBytes();
+        }
+
+        shouldRelease = inboundBufferReleasePending || !buffer.isReadable();
+        if (shouldRelease) {
+          inboundBufferReleasePending = false;
+          if (inboundBuffer == buffer) {
+            inboundBuffer = null;
+          }
+        }
+      }
+
+      if (shouldRelease) {
+        buffer.release();
       }
     } finally {
       frame.release();
@@ -188,10 +211,23 @@ public final class Http3DuplexConnection extends BaseDuplexConnection {
   }
 
   private void releaseInboundBuffer() {
-    if (inboundBuffer != null) {
-      inboundBuffer.release();
+    final ByteBuf bufferToRelease;
+    synchronized (inboundBufferLock) {
+      if (inboundBuffer == null) {
+        return;
+      }
+
+      if (handlingInboundData) {
+        inboundBufferReleasePending = true;
+        return;
+      }
+
+      bufferToRelease = inboundBuffer;
       inboundBuffer = null;
+      inboundBufferReleasePending = false;
     }
+
+    bufferToRelease.release();
   }
 
   @Override

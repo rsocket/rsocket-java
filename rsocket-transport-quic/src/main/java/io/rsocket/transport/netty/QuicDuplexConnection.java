@@ -30,7 +30,6 @@ import io.rsocket.frame.ErrorFrameCodec;
 import io.rsocket.frame.FrameLengthCodec;
 import io.rsocket.internal.BaseDuplexConnection;
 import io.rsocket.internal.UnboundedProcessor;
-import java.nio.channels.ClosedChannelException;
 import java.net.SocketAddress;
 import java.util.Objects;
 import reactor.core.publisher.Flux;
@@ -41,6 +40,10 @@ public final class QuicDuplexConnection extends BaseDuplexConnection {
   private final String side;
   private final Channel connection;
   private final UnboundedProcessor inbound;
+  private final Object inboundBufferLock = new Object();
+  private boolean handlingInboundData;
+  private boolean inboundBufferReleasePending;
+  private ByteBuf inboundBuffer;
 
   public QuicDuplexConnection(Channel connection) {
     this("unknown", connection);
@@ -50,6 +53,17 @@ public final class QuicDuplexConnection extends BaseDuplexConnection {
     this.connection = Objects.requireNonNull(connection, "connection must not be null");
     this.side = side;
     this.inbound = new UnboundedProcessor();
+    this.connection
+        .closeFuture()
+        .addListener(
+            future -> {
+              releaseInboundBuffer();
+              if (future.isSuccess()) {
+                onClose.tryEmitEmpty();
+              } else {
+                onClose.tryEmitError(future.cause());
+              }
+            });
 
     this.connection
         .pipeline()
@@ -58,14 +72,7 @@ public final class QuicDuplexConnection extends BaseDuplexConnection {
               @Override
               public void channelRead(ChannelHandlerContext ctx, Object msg) {
                 if (msg instanceof ByteBuf) {
-                  ByteBuf byteBuf = (ByteBuf) msg;
-                  ByteBuf frame = null;
-                  try {
-                    frame = FrameLengthCodec.frame(byteBuf).retain();
-                  } finally {
-                    byteBuf.release();
-                  }
-                  inbound.tryEmitNormal(frame);
+                  handleData((ByteBuf) msg);
                 } else {
                   ctx.fireChannelRead(msg);
                 }
@@ -73,13 +80,15 @@ public final class QuicDuplexConnection extends BaseDuplexConnection {
 
               @Override
               public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+                releaseInboundBuffer();
                 inbound.tryEmitError(cause);
                 onClose.tryEmitError(cause);
               }
 
               @Override
               public void channelInactive(ChannelHandlerContext ctx) {
-                inbound.tryEmitError(new ClosedChannelException());
+                releaseInboundBuffer();
+                inbound.tryEmitComplete();
                 onClose.tryEmitEmpty();
                 ctx.fireChannelInactive();
               }
@@ -103,6 +112,7 @@ public final class QuicDuplexConnection extends BaseDuplexConnection {
             1)
         .doOnError(
             throwable -> {
+              releaseInboundBuffer();
               onClose.tryEmitError(throwable);
               this.connection.close();
             })
@@ -134,6 +144,7 @@ public final class QuicDuplexConnection extends BaseDuplexConnection {
 
   @Override
   protected void doOnClose() {
+    releaseInboundBuffer();
     connection.close();
   }
 
@@ -161,5 +172,75 @@ public final class QuicDuplexConnection extends BaseDuplexConnection {
   @Override
   public String toString() {
     return "QuicDuplexConnection{" + "side='" + side + '\'' + ", connection=" + connection + '}';
+  }
+
+  private void handleData(ByteBuf byteBuf) {
+    final ByteBuf buffer;
+    try {
+      if (!byteBuf.isReadable()) {
+        return;
+      }
+
+      synchronized (inboundBufferLock) {
+        if (inboundBuffer == null) {
+          inboundBuffer = alloc().buffer(byteBuf.readableBytes());
+        }
+        buffer = inboundBuffer;
+        handlingInboundData = true;
+      }
+
+      buffer.writeBytes(byteBuf, byteBuf.readerIndex(), byteBuf.readableBytes());
+
+      while (buffer.readableBytes() >= FrameLengthCodec.FRAME_LENGTH_SIZE) {
+        buffer.markReaderIndex();
+        int frameLength = FrameLengthCodec.length(buffer);
+        if (buffer.readableBytes() < FrameLengthCodec.FRAME_LENGTH_SIZE + frameLength) {
+          buffer.resetReaderIndex();
+          break;
+        }
+
+        buffer.skipBytes(FrameLengthCodec.FRAME_LENGTH_SIZE);
+        inbound.tryEmitNormal(buffer.readRetainedSlice(frameLength));
+      }
+
+      boolean shouldRelease;
+      synchronized (inboundBufferLock) {
+        handlingInboundData = false;
+        if (!inboundBufferReleasePending && buffer.isReadable()) {
+          buffer.discardReadBytes();
+        }
+
+        shouldRelease = inboundBufferReleasePending || !buffer.isReadable();
+        if (shouldRelease) {
+          inboundBufferReleasePending = false;
+          if (inboundBuffer == buffer) {
+            inboundBuffer = null;
+          }
+        }
+      }
+
+      if (shouldRelease) {
+        buffer.release();
+      }
+    } finally {
+      byteBuf.release();
+    }
+  }
+
+  private void releaseInboundBuffer() {
+    synchronized (inboundBufferLock) {
+      if (inboundBuffer == null) {
+        return;
+      }
+
+      if (handlingInboundData) {
+        inboundBufferReleasePending = true;
+        return;
+      }
+
+      inboundBuffer.release();
+      inboundBuffer = null;
+      inboundBufferReleasePending = false;
+    }
   }
 }

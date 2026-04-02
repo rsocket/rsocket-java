@@ -161,10 +161,8 @@ public final class QuicTransportBootstrap {
                           protected void initChannel(QuicStreamChannel ch) {
                             final DuplexConnection connection =
                                 new QuicDuplexConnection("server", ch);
-                            acceptor
-                                .apply(connection)
-                                .doFinally(__ -> ch.close())
-                                .subscribe(null, t -> ch.close());
+                            acceptor.apply(connection).subscribe(null, t -> ch.close());
+                            connection.onClose().doFinally(__ -> ch.close()).subscribe();
                           }
                         })
                     .build();
