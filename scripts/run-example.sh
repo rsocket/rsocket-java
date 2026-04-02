@@ -8,7 +8,10 @@ CACHE_DIR="${HOME}/.gradle/caches/modules-2/files-2.1"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/run-example.sh <main-class> [args...]
+Usage:
+  scripts/run-example.sh <main-class> [args...]
+  scripts/run-example.sh --list
+  scripts/run-example.sh --list-full
 
 Runs an rsocket-java example directly with `java`, without using Gradle at runtime.
 
@@ -29,16 +32,11 @@ Prerequisite:
 
 Example:
   scripts/run-example.sh io.rsocket.examples.transport.h3.resume.ResumeFileTransfer
+
+List all runnable examples:
+  scripts/run-example.sh --list
 EOF
 }
-
-if [[ $# -lt 1 ]]; then
-  usage
-  exit 1
-fi
-
-MAIN_CLASS="$1"
-shift
 
 if [[ -z "${JAVA_HOME:-}" ]] && command -v /usr/libexec/java_home >/dev/null 2>&1; then
   export JAVA_HOME="$("/usr/libexec/java_home" -v 13)"
@@ -49,6 +47,59 @@ if [[ -n "${JAVA_HOME:-}" ]]; then
 fi
 
 cd "$ROOT_DIR"
+
+list_examples() {
+  rg -l 'public\s+static\s+void\s+main\s*\(' rsocket-examples/src/main/java/io/rsocket/examples \
+    | sort \
+    | sed 's#rsocket-examples/src/main/java/##' \
+    | sed 's#/#.#g' \
+    | sed 's#\.java$##'
+}
+
+print_grouped_examples() {
+  local current_group=""
+  local example
+
+  while IFS= read -r example; do
+    local group
+    group="$(printf '%s\n' "$example" | sed 's#^io\.rsocket\.examples\.transport\.##' | sed 's#\.[^.]*$##' | tr '.' '/')"
+    if [[ "$group" == "$example" ]]; then
+      group="other"
+    fi
+
+    if [[ "$group" != "$current_group" ]]; then
+      if [[ -n "$current_group" ]]; then
+        echo
+      fi
+      printf '%s\n' "$group"
+      current_group="$group"
+    fi
+    printf '  %s\n' "$example"
+  done < <(list_examples)
+}
+
+if [[ $# -lt 1 ]]; then
+  usage
+  exit 1
+fi
+
+case "${1:-}" in
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  --list)
+    print_grouped_examples
+    exit 0
+    ;;
+  --list-full)
+    list_examples
+    exit 0
+    ;;
+esac
+
+MAIN_CLASS="$1"
+shift
 
 require_path() {
   local path="$1"
