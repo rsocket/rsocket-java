@@ -24,12 +24,14 @@ import io.rsocket.RSocket;
 import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketConnector;
 import io.rsocket.core.RSocketServer;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
 import io.rsocket.metadata.CompositeMetadata;
 import io.rsocket.metadata.CompositeMetadataCodec;
 import io.rsocket.metadata.RoutingMetadata;
 import io.rsocket.metadata.TaggingMetadataCodec;
 import io.rsocket.metadata.WellKnownMimeType;
 import io.rsocket.transport.netty.client.TcpClientTransport;
+import io.rsocket.transport.netty.server.CloseableChannel;
 import io.rsocket.transport.netty.server.TcpServerTransport;
 import io.rsocket.util.ByteBufPayload;
 import java.util.Collections;
@@ -42,22 +44,24 @@ public class CompositeMetadataExample {
   static final Logger logger = LoggerFactory.getLogger(CompositeMetadataExample.class);
 
   public static void main(String[] args) {
-    RSocketServer.create(
-            SocketAcceptor.forRequestResponse(
-                payload -> {
-                  final String route = decodeRoute(payload.sliceMetadata());
+    CloseableChannel server =
+        RSocketServer.create(
+                SocketAcceptor.forRequestResponse(
+                    payload -> {
+                      final String route = decodeRoute(payload.sliceMetadata());
 
-                  logger.info("Received RequestResponse[route={}]", route);
+                      logger.info("Received RequestResponse[route={}]", route);
 
-                  payload.release();
+                      payload.release();
 
-                  if ("my.test.route".equals(route)) {
-                    return Mono.just(ByteBufPayload.create("Hello From My Test Route"));
-                  }
+                      if ("my.test.route".equals(route)) {
+                        return Mono.just(ByteBufPayload.create("Hello From My Test Route"));
+                      }
 
-                  return Mono.error(new IllegalArgumentException("Route " + route + " not found"));
-                }))
-        .bindNow(TcpServerTransport.create("localhost", 7000));
+                      return Mono.error(
+                          new IllegalArgumentException("Route " + route + " not found"));
+                    }))
+            .bindNow(TcpServerTransport.create("localhost", 7000));
 
     RSocket socket =
         RSocketConnector.create()
@@ -79,12 +83,18 @@ public class CompositeMetadataExample {
         WellKnownMimeType.MESSAGE_RSOCKET_ROUTING,
         routeMetadata);
 
-    socket
-        .requestResponse(
-            ByteBufPayload.create(
-                ByteBufUtil.writeUtf8(ByteBufAllocator.DEFAULT, "HelloWorld"), compositeMetadata))
-        .log()
-        .block();
+    try {
+      socket
+          .requestResponse(
+              ByteBufPayload.create(
+                  ByteBufUtil.writeUtf8(ByteBufAllocator.DEFAULT, "HelloWorld"),
+                  compositeMetadata))
+          .log()
+          .block();
+    } finally {
+      ExampleLifecycle.close(socket);
+      ExampleLifecycle.close(server);
+    }
   }
 
   static String decodeRoute(ByteBuf metadata) {

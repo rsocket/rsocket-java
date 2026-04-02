@@ -1,0 +1,91 @@
+/*
+ * Copyright 2015-Present the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.rsocket.examples.transport.h3.metadata.routing;
+
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufAllocator;
+import io.netty.buffer.ByteBufUtil;
+import io.rsocket.RSocket;
+import io.rsocket.SocketAcceptor;
+import io.rsocket.core.RSocketConnector;
+import io.rsocket.core.RSocketServer;
+import io.rsocket.metadata.RoutingMetadata;
+import io.rsocket.metadata.TaggingMetadataCodec;
+import io.rsocket.metadata.WellKnownMimeType;
+import io.rsocket.examples.transport.h3.Http3TransportFactory;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
+import io.rsocket.transport.netty.server.CloseableChannel;
+import io.rsocket.util.ByteBufPayload;
+import java.util.Collections;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import reactor.core.publisher.Mono;
+
+public class RoutingMetadataExample {
+  static final Logger logger = LoggerFactory.getLogger(RoutingMetadataExample.class);
+
+  public static void main(String[] args) {
+    CloseableChannel server =
+        RSocketServer.create(
+                SocketAcceptor.forRequestResponse(
+                    payload -> {
+                      final String route = decodeRoute(payload.sliceMetadata());
+
+                      logger.info("Received RequestResponse[route={}]", route);
+
+                      payload.release();
+
+                      if ("my.test.route".equals(route)) {
+                        return Mono.just(ByteBufPayload.create("Hello From My Test Route"));
+                      }
+
+                      return Mono.error(
+                          new IllegalArgumentException("Route " + route + " not found"));
+                    }))
+            .bindNow(Http3TransportFactory.server("localhost", 7000));
+
+    RSocket socket =
+        RSocketConnector.create()
+            // here we specify that route will be encoded using
+            // Routing&Tagging Metadata layout specified at this
+            // subspec https://github.com/rsocket/rsocket/blob/master/Extensions/Routing.md
+            .metadataMimeType(WellKnownMimeType.MESSAGE_RSOCKET_ROUTING.getString())
+            .connect(Http3TransportFactory.client("localhost", 7000))
+            .block();
+
+    final ByteBuf routeMetadata =
+        TaggingMetadataCodec.createTaggingContent(
+            ByteBufAllocator.DEFAULT, Collections.singletonList("my.test.route"));
+    try {
+      socket
+          .requestResponse(
+              ByteBufPayload.create(
+                  ByteBufUtil.writeUtf8(ByteBufAllocator.DEFAULT, "HelloWorld"), routeMetadata))
+          .log()
+          .block();
+    } finally {
+      ExampleLifecycle.close(socket);
+      ExampleLifecycle.close(server);
+    }
+  }
+
+  static String decodeRoute(ByteBuf metadata) {
+    final RoutingMetadata routingMetadata = new RoutingMetadata(metadata);
+
+    return routingMetadata.iterator().next();
+  }
+}

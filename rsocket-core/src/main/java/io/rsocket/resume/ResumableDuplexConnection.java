@@ -241,7 +241,7 @@ public class ResumableDuplexConnection extends Flux<ByteBuf>
     if (activeConnection == DisposedConnection.INSTANCE) {
       return;
     }
-    savableFramesSender.onComplete();
+    savableFramesSender.tryEmitComplete();
     activeConnection
         .onClose()
         .subscribe(
@@ -262,7 +262,7 @@ public class ResumableDuplexConnection extends Flux<ByteBuf>
     if (activeConnection == DisposedConnection.INSTANCE) {
       return;
     }
-    savableFramesSender.onComplete();
+    savableFramesSender.tryEmitComplete();
     nextConnection
         .onClose()
         .subscribe(
@@ -300,7 +300,7 @@ public class ResumableDuplexConnection extends Flux<ByteBuf>
   @Override
   public void request(long n) {
     if (state == 1 && STATE.compareAndSet(this, 1, 2)) {
-      // happens for the very first time with the initial connection
+      // Fallback in case the downstream requests before subscribe() finishes initializing.
       initConnection(this.activeConnection);
     }
   }
@@ -315,6 +315,9 @@ public class ResumableDuplexConnection extends Flux<ByteBuf>
     if (state == 0 && STATE.compareAndSet(this, 0, 1)) {
       receiveSubscriber = receiverSubscriber;
       receiverSubscriber.onSubscribe(this);
+      if (STATE.compareAndSet(this, 1, 2)) {
+        initConnection(this.activeConnection);
+      }
     }
   }
 

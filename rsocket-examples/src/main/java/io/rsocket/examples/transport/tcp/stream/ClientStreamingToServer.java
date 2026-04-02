@@ -21,7 +21,9 @@ import io.rsocket.RSocket;
 import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketConnector;
 import io.rsocket.core.RSocketServer;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
 import io.rsocket.transport.netty.client.TcpClientTransport;
+import io.rsocket.transport.netty.server.CloseableChannel;
 import io.rsocket.transport.netty.server.TcpServerTransport;
 import io.rsocket.util.DefaultPayload;
 import java.time.Duration;
@@ -33,13 +35,14 @@ public final class ClientStreamingToServer {
 
   private static final Logger logger = LoggerFactory.getLogger(ClientStreamingToServer.class);
 
-  public static void main(String[] args) throws InterruptedException {
-    RSocketServer.create(
-            SocketAcceptor.forRequestStream(
-                payload ->
-                    Flux.interval(Duration.ofMillis(100))
-                        .map(aLong -> DefaultPayload.create("Interval: " + aLong))))
-        .bindNow(TcpServerTransport.create("localhost", 7000));
+  public static void main(String[] args) {
+    CloseableChannel server =
+        RSocketServer.create(
+                SocketAcceptor.forRequestStream(
+                    payload ->
+                        Flux.interval(Duration.ofMillis(100))
+                            .map(aLong -> DefaultPayload.create("Interval: " + aLong))))
+            .bindNow(TcpServerTransport.create("localhost", 7000));
 
     RSocket socket =
         RSocketConnector.create()
@@ -48,16 +51,17 @@ public final class ClientStreamingToServer {
             .block();
 
     final Payload payload = DefaultPayload.create("Hello");
-    socket
-        .requestStream(payload)
-        .map(Payload::getDataUtf8)
-        .doOnNext(logger::debug)
-        .take(10)
-        .then()
-        .doFinally(signalType -> socket.dispose())
-        .then()
-        .block();
-
-    Thread.sleep(1000000);
+    try {
+      socket
+          .requestStream(payload)
+          .map(Payload::getDataUtf8)
+          .doOnNext(logger::debug)
+          .take(10)
+          .then()
+          .block();
+    } finally {
+      ExampleLifecycle.close(socket);
+      ExampleLifecycle.close(server);
+    }
   }
 }

@@ -100,7 +100,7 @@ public final class WebsocketClientTransport implements ClientTransport {
    * @throws NullPointerException if {@code client} or {@code path} is {@code null}
    */
   public static WebsocketClientTransport create(TcpClient client) {
-    return new WebsocketClientTransport(HttpClient.from(client), DEFAULT_PATH);
+    return new WebsocketClientTransport(httpClientFrom(client), DEFAULT_PATH);
   }
 
   /**
@@ -117,7 +117,7 @@ public final class WebsocketClientTransport implements ClientTransport {
         (isSecure ? TcpClient.create().secure() : TcpClient.create())
             .host(uri.getHost())
             .port(uri.getPort() == -1 ? (isSecure ? 443 : 80) : uri.getPort());
-    return new WebsocketClientTransport(HttpClient.from(client), uri.getPath());
+    return new WebsocketClientTransport(httpClientFrom(client), uri.getPath());
   }
 
   /**
@@ -130,6 +130,11 @@ public final class WebsocketClientTransport implements ClientTransport {
    */
   public static WebsocketClientTransport create(HttpClient client, String path) {
     return new WebsocketClientTransport(client, path);
+  }
+
+  @SuppressWarnings("deprecation")
+  private static HttpClient httpClientFrom(TcpClient client) {
+    return HttpClient.from(client);
   }
 
   /**

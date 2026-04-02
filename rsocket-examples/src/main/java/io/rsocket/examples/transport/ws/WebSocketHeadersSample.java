@@ -21,6 +21,7 @@ import io.rsocket.RSocket;
 import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketConnector;
 import io.rsocket.core.RSocketServer;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
 import io.rsocket.frame.decoder.PayloadDecoder;
 import io.rsocket.transport.ServerTransport;
 import io.rsocket.transport.netty.WebsocketDuplexConnection;
@@ -81,19 +82,28 @@ public class WebSocketHeadersSample {
             .connect(transport)
             .block();
 
-    Flux.range(1, 100)
-        .concatMap(i -> clientRSocket.requestResponse(ByteBufPayload.create("Hello " + i)))
-        .doOnNext(payload -> logger.debug("Processed " + payload.getDataUtf8()))
-        .blockLast();
-    clientRSocket.dispose();
+    try {
+      Flux.range(1, 100)
+          .concatMap(i -> clientRSocket.requestResponse(ByteBufPayload.create("Hello " + i)))
+          .doOnNext(payload -> logger.debug("Processed " + payload.getDataUtf8()))
+          .blockLast();
+      ExampleLifecycle.close(clientRSocket);
 
-    logger.debug(
-        "\n\nStart of Unauthorized WebSocket Upgrade\n----------------------------------\n");
+      logger.debug(
+          "\n\nStart of Unauthorized WebSocket Upgrade\n----------------------------------\n");
 
-    RSocketConnector.create()
-        .keepAlive(Duration.ofMinutes(10), Duration.ofMinutes(10))
-        .payloadDecoder(PayloadDecoder.ZERO_COPY)
-        .connect(WebsocketClientTransport.create(server.host(), server.port()))
-        .block();
+      try {
+        RSocketConnector.create()
+            .keepAlive(Duration.ofMinutes(10), Duration.ofMinutes(10))
+            .payloadDecoder(PayloadDecoder.ZERO_COPY)
+            .connect(WebsocketClientTransport.create(server.host(), server.port()))
+            .block();
+      } catch (Throwable t) {
+        logger.debug("Unauthorized WebSocket upgrade rejected as expected");
+      }
+    } finally {
+      ExampleLifecycle.close(clientRSocket);
+      ExampleLifecycle.close(server);
+    }
   }
 }

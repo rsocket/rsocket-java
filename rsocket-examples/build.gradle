@@ -18,11 +18,18 @@ plugins {
     id 'java'
 }
 
+def netty_incubator_quic_version = "0.0.73.Final"
+def netty_incubator_http3_version = "0.0.30.Final"
+
 dependencies {
     implementation project(':rsocket-core')
     implementation project(':rsocket-load-balancer')
+    implementation project(':rsocket-transport-h3')
     implementation project(':rsocket-transport-local')
     implementation project(':rsocket-transport-netty')
+    implementation project(':rsocket-transport-quic')
+    implementation "io.netty.incubator:netty-incubator-codec-classes-quic:${netty_incubator_quic_version}"
+    implementation "io.netty.incubator:netty-incubator-codec-http3:${netty_incubator_http3_version}"
 
     implementation "io.micrometer:micrometer-core"
     implementation "io.micrometer:micrometer-tracing"

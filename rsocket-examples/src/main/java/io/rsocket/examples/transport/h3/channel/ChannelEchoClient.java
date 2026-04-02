@@ -1,0 +1,69 @@
+/*
+ * Copyright 2015-2020 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.rsocket.examples.transport.h3.channel;
+
+import io.rsocket.Payload;
+import io.rsocket.RSocket;
+import io.rsocket.SocketAcceptor;
+import io.rsocket.core.RSocketConnector;
+import io.rsocket.core.RSocketServer;
+import io.rsocket.examples.transport.h3.Http3TransportFactory;
+import io.rsocket.transport.netty.server.CloseableChannel;
+import io.rsocket.util.DefaultPayload;
+import java.time.Duration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import reactor.core.publisher.Flux;
+
+public final class ChannelEchoClient {
+
+  private static final Logger logger = LoggerFactory.getLogger(ChannelEchoClient.class);
+  private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
+
+  public static void main(String[] args) {
+
+    SocketAcceptor echoAcceptor =
+        SocketAcceptor.forRequestChannel(
+            payloads ->
+                Flux.from(payloads)
+                    .map(Payload::getDataUtf8)
+                    .map(s -> "Echo: " + s)
+                    .map(DefaultPayload::create));
+
+    CloseableChannel server =
+        RSocketServer.create(echoAcceptor).bindNow(Http3TransportFactory.server("localhost", 7000));
+
+    RSocket socket =
+        RSocketConnector.connectWith(Http3TransportFactory.client("localhost", 7000)).block();
+
+    try {
+      socket
+          .requestChannel(
+              Flux.interval(Duration.ofMillis(1000)).map(i -> DefaultPayload.create("Hello")))
+          .map(Payload::getDataUtf8)
+          .doOnNext(logger::debug)
+          .take(10)
+          .then()
+          .block();
+    } finally {
+      socket.dispose();
+      socket.onClose().block(CLOSE_TIMEOUT);
+      server.dispose();
+      server.onClose().block(CLOSE_TIMEOUT);
+    }
+  }
+}

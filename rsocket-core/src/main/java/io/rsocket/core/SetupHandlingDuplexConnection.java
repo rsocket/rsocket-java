@@ -6,6 +6,8 @@ import io.rsocket.DuplexConnection;
 import io.rsocket.RSocketErrorException;
 import java.net.SocketAddress;
 import java.nio.channels.ClosedChannelException;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import org.reactivestreams.Subscription;
 import reactor.core.CoreSubscriber;
 import reactor.core.publisher.Flux;
@@ -24,8 +26,10 @@ class SetupHandlingDuplexConnection extends Flux<ByteBuf>
 
   Subscription s;
   boolean firstFrameReceived = false;
+  boolean subscriberReady = false;
 
-  CoreSubscriber<? super ByteBuf> actual;
+  volatile CoreSubscriber<? super ByteBuf> actual;
+  final Queue<ByteBuf> pendingFrames = new ConcurrentLinkedQueue<>();
 
   boolean done;
   Throwable t;
@@ -82,6 +86,7 @@ class SetupHandlingDuplexConnection extends Flux<ByteBuf>
 
     this.actual = actual;
     actual.onSubscribe(this);
+    drainPendingFrames(actual);
   }
 
   @Override
@@ -91,7 +96,8 @@ class SetupHandlingDuplexConnection extends Flux<ByteBuf>
       return;
     }
 
-    s.request(Long.MAX_VALUE);
+    subscriberReady = true;
+    drainPendingFrames(actual);
   }
 
   @Override
@@ -104,7 +110,7 @@ class SetupHandlingDuplexConnection extends Flux<ByteBuf>
   public void onSubscribe(Subscription s) {
     if (Operators.validate(this.s, s)) {
       this.s = s;
-      s.request(1);
+      s.request(Long.MAX_VALUE);
     }
   }
 
@@ -116,7 +122,12 @@ class SetupHandlingDuplexConnection extends Flux<ByteBuf>
       return;
     }
 
-    actual.onNext(frame);
+    final CoreSubscriber<? super ByteBuf> actual = this.actual;
+    if (actual != null && subscriberReady) {
+      actual.onNext(frame);
+    } else {
+      pendingFrames.offer(frame);
+    }
   }
 
   @Override
@@ -172,5 +183,16 @@ class SetupHandlingDuplexConnection extends Flux<ByteBuf>
   @Override
   public String toString() {
     return "SetupHandlingDuplexConnection{" + "source=" + source + ", done=" + done + '}';
+  }
+
+  private void drainPendingFrames(CoreSubscriber<? super ByteBuf> actual) {
+    if (actual == null) {
+      return;
+    }
+
+    ByteBuf frame;
+    while ((frame = pendingFrames.poll()) != null) {
+      actual.onNext(frame);
+    }
   }
 }

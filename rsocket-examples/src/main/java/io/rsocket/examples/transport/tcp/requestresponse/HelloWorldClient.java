@@ -21,7 +21,9 @@ import io.rsocket.RSocket;
 import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketConnector;
 import io.rsocket.core.RSocketServer;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
 import io.rsocket.transport.netty.client.TcpClientTransport;
+import io.rsocket.transport.netty.server.CloseableChannel;
 import io.rsocket.transport.netty.server.TcpServerTransport;
 import io.rsocket.util.DefaultPayload;
 import org.slf4j.Logger;
@@ -49,21 +51,25 @@ public final class HelloWorldClient {
           }
         };
 
-    RSocketServer.create(SocketAcceptor.with(rsocket))
-        .bindNow(TcpServerTransport.create("localhost", 7000));
+    CloseableChannel server =
+        RSocketServer.create(SocketAcceptor.with(rsocket))
+            .bindNow(TcpServerTransport.create("localhost", 7000));
 
     RSocket socket =
         RSocketConnector.connectWith(TcpClientTransport.create("localhost", 7000)).block();
 
-    for (int i = 0; i < 3; i++) {
-      socket
-          .requestResponse(DefaultPayload.create("Hello"))
-          .map(Payload::getDataUtf8)
-          .onErrorReturn("error")
-          .doOnNext(logger::debug)
-          .block();
+    try {
+      for (int i = 0; i < 3; i++) {
+        socket
+            .requestResponse(DefaultPayload.create("Hello"))
+            .map(Payload::getDataUtf8)
+            .onErrorReturn("error")
+            .doOnNext(logger::debug)
+            .block();
+      }
+    } finally {
+      ExampleLifecycle.close(socket);
+      ExampleLifecycle.close(server);
     }
-
-    socket.dispose();
   }
 }

@@ -18,12 +18,6 @@ plugins {
     id 'java-library'
     id 'maven-publish'
     id 'signing'
-    id "com.google.osdetector" version "1.4.0"
-}
-
-def os_suffix = ""
-if (osdetector.classifier in ["linux-x86_64", "linux-aarch_64", "osx-x86_64", "osx-aarch_64", "windows-x86_64"]) {
-    os_suffix = "::" + osdetector.classifier
 }
 
 dependencies {
@@ -43,7 +37,7 @@ dependencies {
     testRuntimeOnly 'org.bouncycastle:bcpkix-jdk15on'
     testRuntimeOnly 'ch.qos.logback:logback-classic'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
-    testRuntimeOnly 'io.netty:netty-tcnative-boringssl-static' + os_suffix
+    testRuntimeOnly 'io.netty:netty-tcnative-boringssl-static'
 }
 
 jar {

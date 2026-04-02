@@ -20,6 +20,7 @@ import io.rsocket.RSocket;
 import io.rsocket.SocketAcceptor;
 import io.rsocket.core.RSocketConnector;
 import io.rsocket.core.RSocketServer;
+import io.rsocket.examples.transport.support.ExampleLifecycle;
 import io.rsocket.frame.decoder.PayloadDecoder;
 import io.rsocket.transport.ServerTransport;
 import io.rsocket.transport.netty.WebsocketDuplexConnection;
@@ -70,11 +71,14 @@ public class WebSocketAggregationSample {
             .connect(transport)
             .block();
 
-    Flux.range(1, 100)
-        .concatMap(i -> clientRSocket.requestResponse(ByteBufPayload.create("Hello " + i)))
-        .doOnNext(payload -> logger.debug("Processed " + payload.getDataUtf8()))
-        .blockLast();
-    clientRSocket.dispose();
-    server.dispose();
+    try {
+      Flux.range(1, 100)
+          .concatMap(i -> clientRSocket.requestResponse(ByteBufPayload.create("Hello " + i)))
+          .doOnNext(payload -> logger.debug("Processed " + payload.getDataUtf8()))
+          .blockLast();
+    } finally {
+      ExampleLifecycle.close(clientRSocket);
+      ExampleLifecycle.close(server);
+    }
   }
 }

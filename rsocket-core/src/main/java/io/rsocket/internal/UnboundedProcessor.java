@@ -18,6 +18,7 @@ package io.rsocket.internal;
 
 import io.netty.buffer.ByteBuf;
 import io.rsocket.internal.jctools.queues.MpscUnboundedArrayQueue;
+import java.lang.reflect.Method;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.CancellationException;
@@ -97,6 +98,8 @@ public final class UnboundedProcessor extends Flux<ByteBuf>
 
   boolean outputFused;
 
+  @Nullable private static final Method THREAD_ID_METHOD = resolveThreadIdMethod();
+
   public UnboundedProcessor() {
     this(() -> {});
   }
@@ -141,7 +144,7 @@ public final class UnboundedProcessor extends Flux<ByteBuf>
     }
 
     if (!this.priorityQueue.offer(t)) {
-      onError(Operators.onOperatorError(null, Exceptions.failWithOverflow(), t, currentContext()));
+      tryEmitError(Operators.onOperatorError(null, Exceptions.failWithOverflow(), t, currentContext()));
       release(t);
       return false;
     }
@@ -177,7 +180,7 @@ public final class UnboundedProcessor extends Flux<ByteBuf>
     }
 
     if (!this.queue.offer(t)) {
-      onError(Operators.onOperatorError(null, Exceptions.failWithOverflow(), t, currentContext()));
+      tryEmitError(Operators.onOperatorError(null, Exceptions.failWithOverflow(), t, currentContext()));
       release(t);
       return false;
     }
@@ -202,6 +205,86 @@ public final class UnboundedProcessor extends Flux<ByteBuf>
       if (hasRequest(previousState)) {
         drainRegular((previousState | FLAG_HAS_VALUE) + 1);
       }
+    }
+
+    return true;
+  }
+
+  public boolean tryEmitError(Throwable t) {
+    Objects.requireNonNull(t, "throwable must not be null");
+
+    if (this.done || this.cancelled) {
+      Operators.onErrorDropped(t, currentContext());
+      return false;
+    }
+
+    this.error = t;
+    this.done = true;
+
+    final long previousState = markTerminatedOrFinalized(this);
+    if (isFinalized(previousState)
+        || isDisposed(previousState)
+        || isCancelled(previousState)
+        || isTerminated(previousState)) {
+      Operators.onErrorDropped(t, currentContext());
+      return false;
+    }
+
+    if (isSubscriberReady(previousState)) {
+      if (this.outputFused) {
+        // fast path for fusion scenario
+        this.actual.onError(t);
+        return true;
+      }
+
+      if (isWorkInProgress(previousState)) {
+        return true;
+      }
+
+      if (!hasValue(previousState)) {
+        // fast path no-values scenario
+        this.actual.onError(t);
+        return true;
+      }
+
+      drainRegular((previousState | FLAG_TERMINATED) + 1);
+    }
+
+    return true;
+  }
+
+  public boolean tryEmitComplete() {
+    if (this.done || this.cancelled) {
+      return false;
+    }
+
+    this.done = true;
+
+    final long previousState = markTerminatedOrFinalized(this);
+    if (isFinalized(previousState)
+        || isDisposed(previousState)
+        || isCancelled(previousState)
+        || isTerminated(previousState)) {
+      return false;
+    }
+
+    if (isSubscriberReady(previousState)) {
+      if (this.outputFused) {
+        // fast path for fusion scenario
+        this.actual.onComplete();
+        return true;
+      }
+
+      if (isWorkInProgress(previousState)) {
+        return true;
+      }
+
+      if (!hasValue(previousState)) {
+        this.actual.onComplete();
+        return true;
+      }
+
+      drainRegular((previousState | FLAG_TERMINATED) + 1);
     }
 
     return true;
@@ -254,79 +337,13 @@ public final class UnboundedProcessor extends Flux<ByteBuf>
   @Override
   @Deprecated
   public void onError(Throwable t) {
-    if (this.done || this.cancelled) {
-      Operators.onErrorDropped(t, currentContext());
-      return;
-    }
-
-    this.error = t;
-    this.done = true;
-
-    final long previousState = markTerminatedOrFinalized(this);
-    if (isFinalized(previousState)
-        || isDisposed(previousState)
-        || isCancelled(previousState)
-        || isTerminated(previousState)) {
-      Operators.onErrorDropped(t, currentContext());
-      return;
-    }
-
-    if (isSubscriberReady(previousState)) {
-      if (this.outputFused) {
-        // fast path for fusion scenario
-        this.actual.onError(t);
-        return;
-      }
-
-      if (isWorkInProgress(previousState)) {
-        return;
-      }
-
-      if (!hasValue(previousState)) {
-        // fast path no-values scenario
-        this.actual.onError(t);
-        return;
-      }
-
-      drainRegular((previousState | FLAG_TERMINATED) + 1);
-    }
+    tryEmitError(t);
   }
 
   @Override
   @Deprecated
   public void onComplete() {
-    if (this.done || this.cancelled) {
-      return;
-    }
-
-    this.done = true;
-
-    final long previousState = markTerminatedOrFinalized(this);
-    if (isFinalized(previousState)
-        || isDisposed(previousState)
-        || isCancelled(previousState)
-        || isTerminated(previousState)) {
-      return;
-    }
-
-    if (isSubscriberReady(previousState)) {
-      if (this.outputFused) {
-        // fast path for fusion scenario
-        this.actual.onComplete();
-        return;
-      }
-
-      if (isWorkInProgress(previousState)) {
-        return;
-      }
-
-      if (!hasValue(previousState)) {
-        this.actual.onComplete();
-        return;
-      }
-
-      drainRegular((previousState | FLAG_TERMINATED) + 1);
-    }
+    tryEmitComplete();
   }
 
   void drainRegular(long expectedState) {
@@ -1091,7 +1108,7 @@ public final class UnboundedProcessor extends Flux<ByteBuf>
               instance,
               action,
               action,
-              Thread.currentThread().getId(),
+              currentThreadId(),
               formatState(initialState, 64),
               formatState(committedState, 64)),
           new RuntimeException());
@@ -1101,7 +1118,7 @@ public final class UnboundedProcessor extends Flux<ByteBuf>
               "[%s][%s][%s][%s-%s]",
               instance,
               action,
-              Thread.currentThread().getId(),
+              currentThreadId(),
               formatState(initialState, 64),
               formatState(committedState, 64)));
     }
@@ -1130,7 +1147,7 @@ public final class UnboundedProcessor extends Flux<ByteBuf>
               instance,
               action,
               action,
-              Thread.currentThread().getId(),
+              currentThreadId(),
               formatState(initialState, 32),
               formatState(committedState, 32)),
           new RuntimeException());
@@ -1140,10 +1157,37 @@ public final class UnboundedProcessor extends Flux<ByteBuf>
               "[%s][%s][%s][%s-%s]",
               instance,
               action,
-              Thread.currentThread().getId(),
+              currentThreadId(),
               formatState(initialState, 32),
               formatState(committedState, 32)));
     }
+  }
+
+  private static long currentThreadId() {
+    Thread currentThread = Thread.currentThread();
+    if (THREAD_ID_METHOD != null) {
+      try {
+        return (long) THREAD_ID_METHOD.invoke(currentThread);
+      } catch (Throwable ignore) {
+        // Fallback to the legacy method below for older runtimes or reflective failures.
+      }
+    }
+
+    return legacyThreadId(currentThread);
+  }
+
+  @Nullable
+  private static Method resolveThreadIdMethod() {
+    try {
+      return Thread.class.getMethod("threadId");
+    } catch (NoSuchMethodException e) {
+      return null;
+    }
+  }
+
+  @SuppressWarnings("deprecation")
+  private static long legacyThreadId(Thread thread) {
+    return thread.getId();
   }
 
   static String formatState(long state, int size) {
